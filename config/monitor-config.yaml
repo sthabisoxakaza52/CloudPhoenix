@@ -1,0 +1,11 @@
+# CloudPhoenix Serverless Configuration
+
+aws_region: "us-east-1"
+
+alerting:
+  sns_topic_arn: "arn:aws:sns:us-east-1:123456789012:CloudPhoenix-Alerts"
+
+resources_to_monitor:
+  - type: "ec2"
+    id: "i-0abcd1234efgh5678"
+    expected_state: "running"
