@@ -6,10 +6,9 @@ The design separates infrastructure provisioning, runtime configuration, monitor
 ## Architecture Overview
 
 - `terraform/`: Builds AWS resources and packages the remediation Lambda.
-- `monitor/`: Runs local health checks and orchestrates alerting.
+- `monitor/`: Runs local health checks, orchestrates alerting, and performs remediation.
 - `monitor/alerts/`: Sends alerts through SNS and validates notification flow.
 - `monitor/checkers/`: Encapsulates health rules used to verify resource state.
-- `terraform/lambda/self_heal.py`: Remediation function invoked when a health issue is detected.
 
 ## System flow
 
@@ -17,4 +16,4 @@ The design separates infrastructure provisioning, runtime configuration, monitor
 2. The local monitor engine reads configuration from `config/monitor-config.yaml`.
 3. Checkers evaluate EC2 state and other infrastructure health conditions.
 4. When an issue is detected, alerts are sent through SNS.
-5. The self-heal Lambda can be triggered to restore the infrastructure baseline.
+5. The monitor engine triggers remediation (e.g. restarting the EC2 instance) to restore the infrastructure baseline.

@@ -2,7 +2,7 @@ provider "aws" {
   region = var.aws_region
 }
 
-# 1. SNS Topic for Alerts
+#  SNS Topic for Alerts
 resource "aws_sns_topic" "alerts" {
   name = "CloudPhoenix-Alerts"
 }
@@ -13,7 +13,7 @@ resource "aws_sns_topic_subscription" "email" {
   endpoint  = var.alert_email
 }
 
-# 2. IAM Role for Lambda
+#  IAM Role for Lambda
 resource "aws_iam_role" "lambda_exec" {
   name = "cloudphoenix_lambda_exec_role"
 
@@ -64,7 +64,7 @@ resource "aws_iam_role_policy" "lambda_permissions" {
   })
 }
 
-# 3. Package the Python code for Lambda
+#  Package the Python code for Lambda
 data "archive_file" "lambda_zip" {
   type        = "zip"
   source_dir  = "${path.module}/.."
@@ -72,7 +72,7 @@ data "archive_file" "lambda_zip" {
   excludes    = [".git", "terraform", "venv", "__pycache__"]
 }
 
-# 4. Lambda Function
+#  Lambda Function
 resource "aws_lambda_function" "monitor" {
   filename         = data.archive_file.lambda_zip.output_path
   function_name    = var.lambda_function_name
@@ -89,7 +89,7 @@ resource "aws_lambda_function" "monitor" {
   }
 }
 
-# 5. EventBridge Rule to Trigger Lambda on EC2 State Change (stopped)
+#  EventBridge Rule to Trigger Lambda on EC2 State Change (stopped)
 resource "aws_cloudwatch_event_rule" "ec2_stopped" {
   name        = "cloudphoenix-ec2-stopped"
   description = "Trigger Lambda when an EC2 instance stops"

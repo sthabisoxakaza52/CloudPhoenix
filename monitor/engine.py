@@ -2,16 +2,58 @@ import yaml
 import json
 import os
 from typing import Dict, Any
-from checkers.ec2_state_checker import EC2StateChecker
-from alerts.sns_client import AlertManager
+from .checkers.ec2_state_checker import EC2StateChecker
+from .alerts.sns_client import AlertManager
 
 def load_config(config_path: str) -> Dict[str, Any]:
     try:
         with open(config_path, 'r') as f:
-            return yaml.safe_load(f)
+            return yaml.safe_load(f) or {}
     except Exception as e:
         print(f"Error loading configuration from {config_path}: {e}")
         return {}
+
+def check_and_remediate_all(config: Dict[str, Any]) -> None:
+    """
+    Check the health of all configured resources and attempt remediation
+    for any that are unhealthy or not in their expected state.
+    """
+    alert_manager = AlertManager(config)
+    ec2_checker = EC2StateChecker(config)
+    
+    resources = config.get("resources_to_monitor", [])
+    print(f"Starting health check for {len(resources)} configured resource(s)...")
+    
+    for resource in resources:
+        resource_type = resource.get("type")
+        resource_id = resource.get("id")
+        expected_state = resource.get("expected_state", "running")
+        
+        if resource_type == "ec2":
+            print(f"Checking state of EC2 instance {resource_id}...")
+            is_healthy = ec2_checker.check(resource)
+            if not is_healthy:
+                print(f"EC2 instance {resource_id} is unhealthy (expected: {expected_state}). Triggering alert & remediation...")
+                alert_manager.send_alert(
+                    subject=f"CloudPhoenix Alert: EC2 {resource_id} Unexpected State",
+                    message=f"The EC2 instance {resource_id} is not in the expected state: '{expected_state}'. Attempting remediation."
+                )
+                
+                remediation_success = ec2_checker.remediate(resource)
+                if remediation_success:
+                    alert_manager.send_alert(
+                        subject=f"CloudPhoenix Remediation: EC2 {resource_id}",
+                        message=f"Remediation was successfully triggered for {resource_id}. The instance start command was issued."
+                    )
+                else:
+                    alert_manager.send_alert(
+                        subject=f"CloudPhoenix Remediation Failed: EC2 {resource_id}",
+                        message=f"Failed to issue start command for {resource_id}."
+                    )
+            else:
+                print(f"EC2 instance {resource_id} is healthy (state: {expected_state}).")
+        else:
+            print(f"Unsupported resource type: {resource_type}")
 
 def lambda_handler(event, context):
     print("Received event: " + json.dumps(event))
@@ -53,7 +95,6 @@ def lambda_handler(event, context):
     if new_state != expected_state:
         print(f"Instance {instance_id} entered unexpected state: {new_state}. Expected: {expected_state}.")
         
-        # We don't need to describe_instances again, we know it's stopped/unhealthy
         alert_manager.send_alert(
             subject=f"CloudPhoenix Alert: EC2 {instance_id} Unexpected State",
             message=f"The EC2 instance {instance_id} transitioned to '{new_state}', but is expected to be '{expected_state}'. Attempting remediation."
