@@ -1,4 +1,5 @@
 import click
+import json
 import os
 import time
 from .engine import load_config, check_and_remediate_all
@@ -33,6 +34,26 @@ def check(ctx):
     click.echo("Running single check & remediation cycle...")
     check_and_remediate_all(config)
     click.echo("Check completed.")
+
+@main.command()
+@click.pass_context
+def status(ctx):
+    """Print the current health summary for all configured resources."""
+    from .engine import summarize_resource_health
+
+    config = ctx.obj['CONFIG']
+    summary = summarize_resource_health(config)
+    click.echo(json.dumps(summary, indent=2))
+
+@main.command()
+@click.pass_context
+def validate(ctx):
+    """Check that the monitor configuration has the required fields."""
+    from .engine import smoke_check
+
+    config = ctx.obj['CONFIG']
+    smoke_check(config)
+    click.echo("Configuration is valid.")
 
 @main.command()
 @click.option('--interval', default=60, help='Polling interval in seconds.')

@@ -2,8 +2,9 @@ import unittest
 from unittest.mock import patch, MagicMock
 import os
 import json
+import subprocess
 
-from monitor.engine import load_config, check_and_remediate_all, lambda_handler
+from monitor.engine import load_config, check_and_remediate_all, lambda_handler, validate_config, summarize_resource_health, resolve_config_path, smoke_check, terraform_smoke_check, build_alert_context, should_remediate
 from monitor.checkers.ec2_state_checker import EC2StateChecker
 from monitor.alerts.sns_client import AlertManager
 
@@ -22,6 +23,87 @@ class TestCloudPhoenix(unittest.TestCase):
                 }
             ]
         }
+
+    def test_validate_config_requires_region_and_resources(self):
+        with self.assertRaises(ValueError):
+            validate_config({"resources_to_monitor": []})
+
+        with self.assertRaises(ValueError):
+            validate_config({"aws_region": "us-east-1", "resources_to_monitor": [{"type": "ec2"}]})
+
+    @patch.dict(os.environ, {"CLOUDPHOENIX_AWS_REGION": "us-west-2", "CLOUDPHOENIX_ENVIRONMENT": "prod"}, clear=False)
+    def test_load_config_uses_environment_overrides(self):
+        with open("tmp_monitor_config.yaml", "w", encoding="utf-8") as handle:
+            handle.write("aws_region: us-east-1\nresources_to_monitor:\n  - type: ec2\n    id: i-123\n    expected_state: running\n")
+
+        try:
+            loaded = load_config("tmp_monitor_config.yaml")
+            self.assertEqual(loaded["aws_region"], "us-west-2")
+            self.assertEqual(loaded["environment"], "prod")
+        finally:
+            os.remove("tmp_monitor_config.yaml")
+
+    def test_resolve_config_path_prefers_environment_file(self):
+        config_dir = os.path.join(os.getcwd(), "tmp_config_dir")
+        os.makedirs(config_dir, exist_ok=True)
+        base_path = os.path.join(config_dir, "monitor-config.yaml")
+        prod_path = os.path.join(config_dir, "monitor-config.prod.yaml")
+
+        with open(base_path, "w", encoding="utf-8") as handle:
+            handle.write("aws_region: us-east-1\nresources_to_monitor: []\n")
+        with open(prod_path, "w", encoding="utf-8") as handle:
+            handle.write("aws_region: us-west-2\nresources_to_monitor:\n  - type: ec2\n    id: i-prod\n    expected_state: running\n")
+
+        try:
+            self.assertEqual(resolve_config_path(base_path, "prod"), prod_path)
+            self.assertEqual(resolve_config_path(base_path, "staging"), base_path)
+        finally:
+            os.remove(base_path)
+            os.remove(prod_path)
+            os.rmdir(config_dir)
+
+    def test_smoke_check_validates_config(self):
+        config = {
+            "aws_region": "us-east-1",
+            "resources_to_monitor": [{"type": "ec2", "id": "i-123", "expected_state": "running"}]
+        }
+        self.assertTrue(smoke_check(config))
+
+        with self.assertRaises(ValueError):
+            smoke_check({"aws_region": "us-east-1", "resources_to_monitor": []})
+
+    @patch("monitor.engine.subprocess.run")
+    @patch("monitor.engine.shutil.which", return_value="terraform")
+    def test_terraform_smoke_check_runs_init_and_validate(self, _mock_which, mock_run):
+        with self.assertRaises(FileNotFoundError):
+            terraform_smoke_check("missing_dir")
+
+        mock_run.return_value = subprocess.CompletedProcess([], 0, stdout="Success", stderr="")
+        result = terraform_smoke_check("terraform")
+
+        self.assertTrue(result)
+        self.assertEqual(mock_run.call_count, 2)
+        self.assertEqual(mock_run.call_args_list[0].args[0][1], "init")
+        self.assertEqual(mock_run.call_args_list[1].args[0][1], "validate")
+
+    def test_build_alert_context_includes_environment_and_state(self):
+        context = build_alert_context(
+            {"type": "ec2", "id": "i-123", "expected_state": "running"},
+            actual_state="stopped",
+            environment="prod",
+        )
+
+        self.assertEqual(context["resource_id"], "i-123")
+        self.assertEqual(context["environment"], "prod")
+        self.assertEqual(context["actual_state"], "stopped")
+        self.assertEqual(context["expected_state"], "running")
+
+    def test_should_remediate_respects_cooldown(self):
+        config = {"aws_region": "us-east-1", "resources_to_monitor": [{"type": "ec2", "id": "i-123", "expected_state": "running"}]}
+        resource = config["resources_to_monitor"][0]
+
+        self.assertTrue(should_remediate(config, resource))
+        self.assertFalse(should_remediate(config, resource, cooldown_seconds=300))
 
     @patch('monitor.alerts.sns_client.boto3.client')
     def test_alert_manager_send_alert_success(self, mock_boto_client):
@@ -126,6 +208,42 @@ class TestCloudPhoenix(unittest.TestCase):
         mock_checker.check.assert_called_once()
         mock_checker.remediate.assert_called_once()
         self.assertEqual(mock_alert_mgr.send_alert.call_count, 2)
+
+    @patch('monitor.engine.AlertManager')
+    @patch('monitor.engine.EC2StateChecker')
+    def test_check_and_remediate_all_deduplicates_repeat_unhealthy_state(self, mock_checker_class, mock_alert_mgr_class):
+        mock_checker = MagicMock()
+        mock_checker.check.return_value = False
+        mock_checker.remediate.return_value = True
+        mock_checker_class.return_value = mock_checker
+
+        mock_alert_mgr = MagicMock()
+        mock_alert_mgr_class.return_value = mock_alert_mgr
+
+        check_and_remediate_all(self.config)
+        check_and_remediate_all(self.config)
+
+        self.assertEqual(mock_checker.remediate.call_count, 1)
+        self.assertEqual(mock_alert_mgr.send_alert.call_count, 2)
+
+    @patch('monitor.engine.EC2StateChecker')
+    def test_summarize_resource_health(self, mock_checker_class):
+        mock_checker = MagicMock()
+        mock_checker.check.side_effect = [True, False]
+        mock_checker_class.return_value = mock_checker
+
+        summary = summarize_resource_health({
+            "aws_region": "us-east-1",
+            "resources_to_monitor": [
+                {"type": "ec2", "id": "i-1", "expected_state": "running"},
+                {"type": "ec2", "id": "i-2", "expected_state": "running"}
+            ]
+        })
+
+        self.assertEqual(len(summary), 2)
+        self.assertTrue(summary[0]["healthy"])
+        self.assertFalse(summary[1]["healthy"])
+        self.assertEqual(summary[0]["resource_id"], "i-1")
 
     @patch('monitor.engine.load_config')
     @patch('monitor.engine.AlertManager')

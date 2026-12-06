@@ -2,6 +2,8 @@ provider "aws" {
   region = var.aws_region
 }
 
+data "aws_caller_identity" "current" {}
+
 #  SNS Topic for Alerts
 resource "aws_sns_topic" "alerts" {
   name = "CloudPhoenix-Alerts"
@@ -37,12 +39,14 @@ resource "aws_iam_role_policy" "lambda_permissions" {
     Version = "2012-10-17"
     Statement = [
       {
-        Action = [
-          "ec2:DescribeInstances",
-          "ec2:StartInstances",
-        ]
+        Action   = ["ec2:DescribeInstances"]
         Effect   = "Allow"
         Resource = "*"
+      },
+      {
+        Action   = ["ec2:StartInstances"]
+        Effect   = "Allow"
+        Resource = "arn:aws:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:instance/*"
       },
       {
         Action = [
@@ -58,33 +62,26 @@ resource "aws_iam_role_policy" "lambda_permissions" {
           "logs:PutLogEvents"
         ]
         Effect   = "Allow"
-        Resource = "arn:aws:logs:*:*:*"
+        Resource = "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.lambda_function_name}:*"
       }
     ]
   })
 }
 
-#  Package the Python code for Lambda
-data "archive_file" "lambda_zip" {
-  type        = "zip"
-  source_dir  = "${path.module}/.."
-  output_path = "${path.module}/lambda/function.zip"
-  excludes    = [".git", "terraform", "venv", "__pycache__"]
-}
-
 #  Lambda Function
 resource "aws_lambda_function" "monitor" {
-  filename         = data.archive_file.lambda_zip.output_path
+  filename         = "${path.module}/lambda/function.zip"
   function_name    = var.lambda_function_name
   role             = aws_iam_role.lambda_exec.arn
   handler          = "monitor.engine.lambda_handler"
-  source_code_hash = data.archive_file.lambda_zip.output_base64sha256
-  runtime          = "python3.9"
+  source_code_hash = filebase64sha256("${path.module}/lambda/function.zip")
+  runtime          = "python3.11"
   timeout          = 15
 
   environment {
     variables = {
-      REGION = var.aws_region
+      CLOUDPHOENIX_AWS_REGION    = var.aws_region
+      CLOUDPHOENIX_SNS_TOPIC_ARN = aws_sns_topic.alerts.arn
     }
   }
 }
@@ -95,10 +92,10 @@ resource "aws_cloudwatch_event_rule" "ec2_stopped" {
   description = "Trigger Lambda when an EC2 instance stops"
 
   event_pattern = jsonencode({
-    source = ["aws.ec2"]
+    source        = ["aws.ec2"]
     "detail-type" = ["EC2 Instance State-change Notification"]
     detail = {
-      state = ["stopped", "stopping"]
+      state = ["stopped"]
     }
   })
 }

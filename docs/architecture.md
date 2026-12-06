@@ -7,12 +7,12 @@ The design separates infrastructure provisioning, runtime configuration, monitor
 
 - `terraform/`: Builds AWS resources and packages the remediation Lambda.
 - `monitor/`: Runs local health checks, orchestrates alerting, and performs remediation.
-- `monitor/alerts/`: Sends alerts through SNS and validates notification flow.
+- `monitor/alerts/`: Sends alerts through SNS.
 - `monitor/checkers/`: Encapsulates health rules used to verify resource state.
 
 ## System flow
 
-1. Terraform provisions core AWS resources such as EC2, EventBridge, and SNS.
+1. Terraform provisions the SNS topic and subscription, EventBridge rule, Lambda function, and IAM permissions. It does not create monitored EC2 instances.
 2. The local monitor engine reads configuration from `config/monitor-config.yaml`.
 3. Checkers evaluate EC2 state and other infrastructure health conditions.
 4. When an issue is detected, alerts are sent through SNS.

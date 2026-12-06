@@ -1,4 +1,5 @@
 import boto3
+from botocore.config import Config
 from typing import Dict, Any
 
 class AlertManager:
@@ -7,7 +8,8 @@ class AlertManager:
         self.region = config.get("aws_region", "us-east-1")
         alerting_config = config.get("alerting", {})
         self.topic_arn = alerting_config.get("sns_topic_arn")
-        self.client = boto3.client("sns", region_name=self.region)
+        retry_config = Config(retries={"max_attempts": 3, "mode": "standard"})
+        self.client = boto3.client("sns", region_name=self.region, config=retry_config)
 
     def send_alert(self, subject: str, message: str) -> bool:
         if not self.topic_arn:

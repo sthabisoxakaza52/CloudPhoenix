@@ -1,0 +1,15 @@
+# Example CloudPhoenix monitor configuration
+# Copy this file to monitor-config.yaml or monitor-config.prod.yaml
+# and replace values for your AWS account and monitored resources.
+
+aws_region: "us-east-1"
+
+alerting:
+  sns_topic_arn: "arn:aws:sns:us-east-1:123456789012:CloudPhoenix-Alerts"
+
+resources_to_monitor:
+  - type: "ec2"
+    id: "i-0123456789abcdef0" # Replace with an EC2 instance ID in your account.
+    expected_state: "running"
+
+polling_interval: 60
